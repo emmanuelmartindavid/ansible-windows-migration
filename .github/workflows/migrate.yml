@@ -1,0 +1,125 @@
+name: "Migracion de Sucursal"
+
+on:
+  workflow_dispatch:
+    inputs:
+      sucursal:
+        description: "Codigo de sucursal (ej: S001, S002)"
+        required: true
+        type: string
+      iniciar_desde_etapa:
+        description: "Reanudar desde etapa (1-5, default 1)"
+        required: false
+        default: "1"
+        type: choice
+        options:
+          - "1"
+          - "2"
+          - "3"
+          - "4"
+          - "5"
+
+env:
+  ANSIBLE_FORCE_COLOR: "1"
+
+jobs:
+  validate:
+    name: "Validar Playbook"
+    runs-on: [self-hosted, ansible]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Instalar colecciones Ansible
+        run: ansible-galaxy collection install -r requirements.yml
+
+      - name: Validar sintaxis
+        run: ansible-playbook migrate_sucursales.yml -i inventory.yml --syntax-check
+
+      - name: Lint
+        run: |
+          pip install ansible-lint yamllint --quiet
+          yamllint . || true
+          ansible-lint migrate_sucursales.yml || true
+
+  pre-check:
+    name: "Verificar Conectividad"
+    runs-on: [self-hosted, ansible]
+    needs: validate
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Verificar conectividad WinRM
+        run: |
+          ansible servidor_fisico,smf02_nuevo \
+            -i inventory.yml \
+            -l "${{ inputs.sucursal }}" \
+            -m win_ping \
+            --vault-password-file .vault-pass
+
+  approval:
+    name: "Aprobacion de Migracion"
+    runs-on: [self-hosted, ansible]
+    needs: pre-check
+    environment: production
+    steps:
+      - name: Aprobacion recibida
+        run: |
+          echo "========================================="
+          echo "Migracion aprobada para: ${{ inputs.sucursal }}"
+          echo "Iniciar desde etapa: ${{ inputs.iniciar_desde_etapa }}"
+          echo "Aprobado por: ${{ github.actor }}"
+          echo "Fecha: $(date)"
+          echo "========================================="
+
+  migrate:
+    name: "Migrar Sucursal ${{ inputs.sucursal }}"
+    runs-on: [self-hosted, ansible]
+    needs: approval
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Instalar colecciones Ansible
+        run: ansible-galaxy collection install -r requirements.yml
+
+      - name: Ejecutar migracion
+        run: |
+          TAGS_ARG=""
+          case "${{ inputs.iniciar_desde_etapa }}" in
+            2) TAGS_ARG="--tags etapa2,etapa3,etapa4,etapa5" ;;
+            3) TAGS_ARG="--tags etapa3,etapa4,etapa5" ;;
+            4) TAGS_ARG="--tags etapa4,etapa5" ;;
+            5) TAGS_ARG="--tags etapa5" ;;
+            *) TAGS_ARG="" ;;
+          esac
+
+          ansible-playbook migrate_sucursales.yml \
+            -i inventory.yml \
+            -l "${{ inputs.sucursal }}" \
+            --vault-password-file .vault-pass \
+            $TAGS_ARG \
+            -v
+
+      - name: Capturar resultado
+        if: always()
+        run: |
+          echo "migration_status=${{ job.status }}" >> $GITHUB_ENV
+
+  notify:
+    name: "Notificar Resultado"
+    runs-on: [self-hosted, ansible]
+    needs: migrate
+    if: always()
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Enviar notificacion
+        env:
+          SUCURSAL: "${{ inputs.sucursal }}"
+          STATUS: "${{ needs.migrate.result }}"
+          ACTOR: "${{ github.actor }}"
+          WEBHOOK_URL: "${{ secrets.TEAMS_WEBHOOK_URL }}"
+        run: bash scripts/notify.sh

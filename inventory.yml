@@ -1,0 +1,49 @@
+all:
+  children:
+    region_caba:
+      children:
+        S001:
+          hosts:
+            servidor_fisico:
+              ansible_host: 10.0.1.10
+              sucursal_nombre: "Casa Central"
+            smf02_nuevo:
+              ansible_host: 10.0.1.20
+
+        S002:
+          hosts:
+            servidor_fisico:
+              ansible_host: 10.0.2.10
+              sucursal_nombre: "Sucursal Florida"
+            smf02_nuevo:
+              ansible_host: 10.0.2.20
+
+    region_gba:
+      children:
+        S050:
+          hosts:
+            servidor_fisico:
+              ansible_host: 10.1.1.10
+              sucursal_nombre: "Sucursal La Plata"
+            smf02_nuevo:
+              ansible_host: 10.1.1.20
+
+    region_interior:
+      children:
+        S100:
+          hosts:
+            servidor_fisico:
+              ansible_host: 10.2.1.10
+              sucursal_nombre: "Sucursal Cordoba"
+            smf02_nuevo:
+              ansible_host: 10.2.1.20
+
+  vars:
+    ansible_user: "{{ vault_ansible_user }}"
+    ansible_password: "{{ vault_ansible_password }}"
+    ansible_connection: winrm
+    ansible_winrm_transport: ntlm
+    ansible_winrm_server_cert_validation: ignore
+    ansible_port: 5985
+    ansible_winrm_read_timeout_sec: 300
+    ansible_winrm_operation_timeout_sec: 200

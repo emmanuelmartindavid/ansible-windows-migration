@@ -1,0 +1,86 @@
+---
+- name: "ETAPA 1 - Backup de Datos y Switch de VMs"
+  hosts: servidor_fisico
+  gather_facts: no
+  tags: [etapa1]
+  tasks:
+    - name: "ETAPA 1 - Ejecutar paso_1_backup.ps1"
+      win_shell: '{{ scripts_path }}\paso_1_backup.ps1'
+      register: paso1_result
+
+    - name: "ETAPA 1 - Resultado"
+      debug:
+        var: paso1_result.stdout_lines
+
+    - name: "ETAPA 1 - Esperar que SMF02 arranque (WinRM puerto 5985)"
+      wait_for:
+        port: 5985
+        host: "{{ hostvars['smf02_nuevo']['ansible_host'] }}"
+        timeout: 300
+        delay: 30
+      delegate_to: localhost
+
+
+- name: "ETAPA 2 - Migracion de Base de Datos y DHCP"
+  hosts: smf02_nuevo
+  gather_facts: no
+  tags: [etapa2]
+  tasks:
+    - name: "ETAPA 2 - Ejecutar paso_2_migracion_db.ps1"
+      win_shell: '{{ scripts_path }}\paso_2_migracion_db.ps1'
+      register: paso2_result
+
+    - name: "ETAPA 2 - Resultado"
+      debug:
+        var: paso2_result.stdout_lines
+
+
+- name: "ETAPA 3 - Reasignacion de IP y Apagado SMF01"
+  hosts: servidor_fisico
+  gather_facts: no
+  tags: [etapa3]
+  tasks:
+    - name: "ETAPA 3 - Ejecutar paso_3_asignacion_Ip.ps1"
+      win_shell: '{{ scripts_path }}\paso_3_asignacion_Ip.ps1'
+      register: paso3_result
+
+    - name: "ETAPA 3 - Resultado"
+      debug:
+        var: paso3_result.stdout_lines
+
+
+- name: "ETAPA 4 - Migracion de Aplicaciones"
+  hosts: smf02_nuevo
+  gather_facts: no
+  tags: [etapa4]
+  tasks:
+    - name: "ETAPA 4 - Ejecutar paso_4_apps.ps1"
+      win_shell: '{{ scripts_path }}\paso_4_apps.ps1'
+      register: paso4_result
+
+    - name: "ETAPA 4 - Resultado"
+      debug:
+        var: paso4_result.stdout_lines
+
+
+- name: "ETAPA 5 - Eliminacion SMF01 y Reinicio SMF02"
+  hosts: servidor_fisico
+  gather_facts: no
+  tags: [etapa5]
+  tasks:
+    - name: "ETAPA 5 - Ejecutar paso_5_eliminacion_finalizacion.ps1"
+      win_shell: '{{ scripts_path }}\paso_5_eliminacion_finalizacion.ps1'
+      register: paso5_result
+
+    - name: "ETAPA 5 - Resultado"
+      debug:
+        var: paso5_result.stdout_lines
+
+    - name: "MIGRACION COMPLETADA"
+      debug:
+        msg: |
+          ================================
+          MIGRACION DE SUCURSAL FINALIZADA
+          SMF01 (WS2008): Eliminado
+          SMF02 (WS2019): Activo
+          ================================
