@@ -6,7 +6,7 @@ A public, offline portfolio project inspired by the historical orchestration of 
 
 ## Architecture
 
-The planner validates unique branch-specific host aliases and documentation-only IP addresses, then generates a six-stage plan: backup/switch, database and DHCP, network cutover, applications, acceptance, and separately approved legacy retirement. At this stage the plan is descriptive, not executable. There are no Windows commands or network connections.
+The planner validates unique branch-specific host aliases and documentation-only IP addresses, then generates a six-stage plan: backup/switch, database and DHCP, network cutover, applications, acceptance, and separately approved legacy retirement. The plan is executed only as simulated stages by a SQLite-backed state engine, never against actual hosts. There are no Windows commands or network connections.
 
 ## Run locally
 
@@ -15,6 +15,20 @@ python -m unittest discover -s tests -v
 python -m migrationops.planner --branch S001
 ```
 
+## Durable simulation
+
+```sh
+mkdir -p artifacts
+python -m migrationops.engine --database artifacts/state.db --branch S001 init
+python -m migrationops.engine --database artifacts/state.db --branch S001 advance
+python -m migrationops.engine --database artifacts/state.db --branch S001 advance
+python -m migrationops.engine --database artifacts/state.db --branch S001 report
+python -m migrationops.engine --database artifacts/state.db --branch S001 approve --actor demo-reviewer
+python -m migrationops.engine --database artifacts/state.db --branch S001 advance
+```
+
+Each invocation of advance commits at most one simulated stage. Subsequent invocations resume the saved checkpoint. Network cutover and legacy retirement require separate approvals for their exact next stage. SQLite serializes concurrent state updates; plan changes require a fresh database. The actor is a self-declared demo label, not authenticated identity or a production approval mechanism. Audit events and stage checkpoints are committed together. Failure injection and rollback are future phases.
+
 For the local Ansible wrapper, use Python 3.12+ and install ansible-core:
 
 ```sh
@@ -22,6 +36,6 @@ python -m pip install 'ansible-core>=2.20,<3'
 ansible-playbook -i localhost, migrate_sucursales.yml -e migration_branch=S001
 ```
 
-CI uses GitHub-hosted runners and publishes a JSON plan artifact. It never uses vault credentials, WinRM, production inventory or external notification services.
+CI uses GitHub-hosted runners and publishes JSON plan and execution report artifacts. It never uses vault credentials, WinRM, production inventory or external notification services.
 
 See [roadmap](docs/roadmap.md) for planned state, recovery and reporting features. The historical migration experience is distinct from this synthetic lab; real-world rollback and script behavior are not validated by these tests.
