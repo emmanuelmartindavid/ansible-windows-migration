@@ -105,3 +105,19 @@ class EngineTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.engine.rollback("S001")
         self.assertEqual(self.engine.report("S001")["status"], "completed")
+
+    def test_read_only_report_does_not_create_database(self):
+        missing = Path(self.directory.name) / "missing.db"
+        from sqlite3 import OperationalError
+        with self.assertRaises(OperationalError):
+            Engine(missing, readonly=True).report("S001")
+        self.assertFalse(missing.exists())
+        reader = Engine(self.database, readonly=True)
+        self.assertEqual(reader.report("S001")["completed_steps"], 0)
+        self.assertFalse(reader.changed)
+
+    def test_host_address_changes_plan_digest(self):
+        branches = load_inventory("inventory.yml")
+        branches["S001"]["hosts"]["target"]["address"] = "192.0.2.200"
+        with self.assertRaises(ValueError):
+            self.engine.initialize(build_plan(branches, "S001"))
