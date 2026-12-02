@@ -4,6 +4,7 @@ import csv
 import ipaddress
 import json
 import tempfile
+from collections import Counter
 from pathlib import Path
 from time import perf_counter
 
