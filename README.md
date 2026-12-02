@@ -58,6 +58,16 @@ ansible-playbook -i localhost, simulate.yml -e migration_branch=S050 -e migratio
 
 Run advance once per stage; approval, retry, rollback and restart are explicit actions. Supply migration_actor for approve and migration_inject_failure=true for failure injection on advance. Check mode permits report only, with a pre-existing initialized database. The report command never initializes a database; its change flag is false. The plan fingerprint includes synthetic host addresses. Use a fresh database when the plan changes.
 
-CI uses GitHub-hosted runners and publishes JSON plan, execution, recovery and Ansible report artifacts. It never uses vault credentials, WinRM, production inventory or external notification services.
+## Batch orchestration
+
+```sh
+python -m migrationops.batch --database artifacts/batch.db --all --workers 4
+python -m migrationops.batch --database artifacts/batch.db --region region_demo_a --workers 2
+python -m migrationops.batch --database artifacts/failure.db --all --workers 4 --fail S002:2
+```
+
+Select exact branch codes (repeat --branch), one region or the entire synthetic inventory. Each worker advances its branch until an approval gate, failure or completion; the scheduler never approves on behalf of an operator. Resume by rerunning the batch after explicit approvals or retry actions. Concurrency is limited to 1–16 workers per invocation, with SQLite serializing short state transactions. Failed branches do not block unrelated branches. JSON reports distinguish failed, awaiting approval, completed and internal errors. Exit code 1 indicates failed or errored branches, not ordinary approval gates. This is not a distributed scheduler; use a single batch invocation per database, with no concurrent external stage mutations.
+
+CI uses GitHub-hosted runners and publishes JSON plan, execution, recovery, Ansible and batch report artifacts. It never uses vault credentials, WinRM, production inventory or external notification services.
 
 See [roadmap](docs/roadmap.md) for planned state, recovery and reporting features. The historical migration experience is distinct from this synthetic lab; real-world rollback and script behavior are not validated by these tests.
