@@ -46,6 +46,18 @@ python -m pip install 'ansible-core>=2.20,<3'
 ansible-playbook -i localhost, migrate_sucursales.yml -e migration_branch=S001
 ```
 
-CI uses GitHub-hosted runners and publishes JSON plan, execution and recovery report artifacts. It never uses vault credentials, WinRM, production inventory or external notification services.
+## Ansible orchestration
+
+The reusable local-only role wraps the persistent engine. No simulated host is contacted, and the database is stored on the control node.
+
+```sh
+ansible-playbook -i localhost, simulate.yml -e migration_branch=S050 -e migration_action=init
+ansible-playbook -i localhost, simulate.yml -e migration_branch=S050 -e migration_action=advance
+ansible-playbook -i localhost, simulate.yml -e migration_branch=S050 -e migration_action=report --check
+```
+
+Run advance once per stage; approval, retry, rollback and restart are explicit actions. Supply migration_actor for approve and migration_inject_failure=true for failure injection on advance. Check mode permits report only, with a pre-existing initialized database. The report command never initializes a database; its change flag is false. The plan fingerprint includes synthetic host addresses. Use a fresh database when the plan changes.
+
+CI uses GitHub-hosted runners and publishes JSON plan, execution, recovery and Ansible report artifacts. It never uses vault credentials, WinRM, production inventory or external notification services.
 
 See [roadmap](docs/roadmap.md) for planned state, recovery and reporting features. The historical migration experience is distinct from this synthetic lab; real-world rollback and script behavior are not validated by these tests.
