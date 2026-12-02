@@ -14,8 +14,12 @@ def plan_digest(plan):
 
 
 class Engine:
-    def __init__(self, database):
+    def __init__(self, database, readonly=False):
         self.database = database
+        self.readonly = readonly
+        self.changed = False
+        if readonly:
+            return
         with closing(self.connect()) as db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS runs (
@@ -38,7 +42,10 @@ class Engine:
             """)
 
     def connect(self):
-        db = sqlite3.connect(self.database, timeout=10)
+        db = sqlite3.connect(
+            Path(self.database).resolve().as_uri() + '?mode=ro' if self.readonly else self.database,
+            timeout=10, uri=self.readonly,
+        )
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys=ON")
         return db
@@ -56,10 +63,10 @@ class Engine:
                        (branch, plan_digest(plan), json.dumps(plan, sort_keys=True)))
             self.record(db, branch, 0, "preflight_passed", "Synthetic inventory validated")
 
-    @staticmethod
-    def record(db, branch, step, action, detail):
+    def record(self, db, branch, step, action, detail):
         db.execute("INSERT INTO events(branch,step,action,detail) VALUES (?,?,?,?)",
                    (branch, step, action, detail))
+        self.changed = True
 
     @staticmethod
     def get_run(db, branch):
@@ -159,10 +166,12 @@ class Engine:
             self.record(db, branch, 0, "restart_requested", "Synthetic run restarted")
             self.record(db, branch, 0, "preflight_passed", "Synthetic inventory validated")
 
-    def report(self, branch):
+    def report(self, branch, expected_digest=None):
         with closing(self.connect()) as db, db:
             db.execute("BEGIN")
             run = self.get_run(db, branch)
+            if expected_digest is not None and run["digest"] != expected_digest:
+                raise ValueError("Plan changed; use a new state database")
             steps = json.loads(run["plan"])["steps"]
             completed = run["completed"]
             next_step = steps[completed] if completed < len(steps) else None
@@ -192,17 +201,20 @@ def main():
     args = parser.parse_args()
     try:
         plan = build_plan(load_inventory(args.inventory), args.branch)
-        engine = Engine(args.database)
+        engine = Engine(args.database, readonly=args.action == 'report')
         if args.inject_failure and args.action != "advance":
             raise ValueError("Failure injection requires advance")
-        engine.initialize(plan)
+        if args.action != 'report':
+            engine.initialize(plan)
         if args.action == "approve":
             engine.approve(args.branch, args.actor or "")
         elif args.action == "advance":
             engine.advance(args.branch, inject_failure=args.inject_failure)
         elif args.action in {"retry", "rollback", "restart"}:
             getattr(engine, args.action)(args.branch)
-        print(json.dumps(engine.report(args.branch), indent=2))
+        report = engine.report(args.branch, expected_digest=plan_digest(plan))
+        report['changed'] = engine.changed
+        print(json.dumps(report, indent=2))
     except (OSError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error) as exc:
         parser.error(str(exc))
 
