@@ -68,6 +68,28 @@ jobs:
           run rollback
           run report > artifacts/recovery-report.json
           python -c 'import json; r=json.load(open("artifacts/recovery-report.json")); assert r["status"] == "rolled_back" and [e["step"] for e in r["events"] if e["action"] == "stage_compensated"] == [3,2,1]'
+      - name: Validate Ansible role and check mode
+        run: |
+          set -euo pipefail
+          ansible-playbook -i localhost, simulate.yml --syntax-check
+          role() {
+            ansible-playbook -i localhost, simulate.yml -e migration_branch=S050 -e "migration_state_dir=$RUNNER_TEMP/migrationops-role" "$@"
+          }
+          role -e migration_action=init
+          role -e migration_action=advance
+          role -e migration_action=advance
+          role -e migration_action=advance
+          role -e migration_action=report --check
+          if role -e migration_action=advance --check; then
+            echo "Mutating action unexpectedly accepted in check mode"
+            exit 1
+          fi
+          role -e migration_action=approve -e migration_actor=demo-reviewer
+          role -e migration_action=advance -e migration_inject_failure=true
+          role -e migration_action=rollback
+          role -e migration_action=report
+          python -m migrationops.engine --database "$RUNNER_TEMP/migrationops-role/state.db" --branch S050 report > artifacts/ansible-report.json
+          python -c 'import json; r=json.load(open("artifacts/ansible-report.json")); assert r["status"] == "rolled_back" and r["completed_steps"] == 0 and not r["changed"]'
       - uses: actions/upload-artifact@v4
         with:
           name: migration-plan
@@ -75,3 +97,4 @@ jobs:
           artifacts/migration-plan.json
           artifacts/migration-report.json
           artifacts/recovery-report.json
+          artifacts/ansible-report.json
