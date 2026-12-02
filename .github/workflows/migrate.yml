@@ -1,7 +1,7 @@
 name: MigrationOps offline validation
 on:
   push:
-    branches: ["main"]
+    branches: ["main", "feat/migrationops-state"]
   pull_request:
     branches: ["main"]
   workflow_dispatch:
@@ -27,7 +27,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Run planner and state engine tests
+      - name: Run planner, state engine and batch tests
         run: python -m unittest discover -s tests -v
       - name: Validate local Ansible orchestration
         env:
@@ -90,6 +90,19 @@ jobs:
           role -e migration_action=report
           python -m migrationops.engine --database "$RUNNER_TEMP/migrationops-role/state.db" --branch S050 report > artifacts/ansible-report.json
           python -c 'import json; r=json.load(open("artifacts/ansible-report.json")); assert r["status"] == "rolled_back" and r["completed_steps"] == 0 and not r["changed"]'
+      - name: Verify bounded batch orchestration
+        run: |
+          set -euo pipefail
+          batch() { python -m migrationops.batch --database artifacts/batch.db --all --workers 4 "$@"; }
+          set +e
+          batch --fail S002:2 > artifacts/batch-failure-report.json
+          status=$?
+          set -e
+          test "$status" = 1
+          python -c 'import json; r=json.load(open("artifacts/batch-failure-report.json")); assert r["counts"] == {"awaiting_approval":3,"failed":1}'
+          python -m migrationops.engine --database artifacts/batch.db --branch S002 retry
+          batch > artifacts/batch-report.json
+          python -c 'import json; r=json.load(open("artifacts/batch-report.json")); assert r["counts"] == {"awaiting_approval":4}'
       - uses: actions/upload-artifact@v4
         with:
           name: migration-plan
@@ -98,3 +111,5 @@ jobs:
           artifacts/migration-report.json
           artifacts/recovery-report.json
           artifacts/ansible-report.json
+          artifacts/batch-failure-report.json
+          artifacts/batch-report.json
