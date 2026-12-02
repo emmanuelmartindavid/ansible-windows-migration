@@ -1,0 +1,44 @@
+---
+- name: Validate explicit branch and operation
+  ansible.builtin.assert:
+    that:
+      - migration_branch is defined
+      - migration_branch is match('^S[0-9]{3}$')
+      - migration_action in ['init', 'advance', 'approve', 'report', 'retry', 'rollback', 'restart']
+      - not (migration_inject_failure | bool) or migration_action == 'advance'
+      - migration_action != 'approve' or (migration_actor | trim | length > 0)
+      - not ansible_check_mode or migration_action == 'report'
+    fail_msg: Invalid offline simulation operation.
+
+- name: Validate synthetic inventory without changing state
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_playbook_python }}"
+      - -m
+      - migrationops.planner
+      - --inventory
+      - "{{ playbook_dir }}/inventory.yml"
+      - --branch
+      - "{{ migration_branch }}"
+    chdir: "{{ playbook_dir }}"
+  changed_when: false
+  check_mode: false
+
+- name: Create local state directory
+  ansible.builtin.file:
+    path: "{{ migration_state_dir }}"
+    state: directory
+    mode: "0700"
+  when: migration_action != 'report'
+
+- name: Read or update simulated checkpoint
+  ansible.builtin.command:
+    argv: "{{ [ansible_playbook_python, '-m', 'migrationops.engine', '--database', migration_state_dir ~ '/state.db', '--inventory', playbook_dir ~ '/inventory.yml', '--branch', migration_branch, migration_action] + (['--actor', migration_actor] if migration_action == 'approve' else []) + (['--inject-failure'] if migration_inject_failure | bool else []) }}"
+    chdir: "{{ playbook_dir }}"
+  register: simulation_result
+  changed_when: migration_action != 'report' and (simulation_result.stdout | from_json).changed
+  check_mode: false
+
+- name: Display current simulated state
+  ansible.builtin.debug:
+    msg: "{{ simulation_result.stdout | from_json }}"

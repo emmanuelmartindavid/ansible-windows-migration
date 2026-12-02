@@ -61,6 +61,7 @@ def build_plan(branches, code):
     for number, (name, role) in enumerate(STAGES, 1):
         steps.append({
             "step": number, "stage": name, "host": branch["hosts"][role]["alias"],
+            "address": branch["hosts"][role]["address"],
             "requires": [number - 1] if number > 1 else [],
             "manual_approval": name in {"network_cutover", "legacy_retirement"},
         })

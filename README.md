@@ -6,7 +6,7 @@ A public, offline portfolio project inspired by the historical orchestration of 
 
 ## Architecture
 
-The planner validates unique branch-specific host aliases and documentation-only IP addresses, then generates a six-stage plan: backup/switch, database and DHCP, network cutover, applications, acceptance, and separately approved legacy retirement. At this stage the plan is descriptive, not executable. There are no Windows commands or network connections.
+The planner validates unique branch-specific host aliases and documentation-only IP addresses, then generates a six-stage plan: backup/switch, database and DHCP, network cutover, applications, acceptance, and separately approved legacy retirement. The plan is executed only as simulated stages by a SQLite-backed state engine, never against actual hosts. There are no Windows commands or network connections.
 
 ## Run locally
 
@@ -15,6 +15,30 @@ python -m unittest discover -s tests -v
 python -m migrationops.planner --branch S001
 ```
 
+## Durable simulation
+
+```sh
+mkdir -p artifacts
+python -m migrationops.engine --database artifacts/state.db --branch S001 init
+python -m migrationops.engine --database artifacts/state.db --branch S001 advance
+python -m migrationops.engine --database artifacts/state.db --branch S001 advance
+python -m migrationops.engine --database artifacts/state.db --branch S001 report
+python -m migrationops.engine --database artifacts/state.db --branch S001 approve --actor demo-reviewer
+python -m migrationops.engine --database artifacts/state.db --branch S001 advance
+```
+
+Each invocation of advance commits at most one simulated stage. Subsequent invocations resume the saved checkpoint. Network cutover and legacy retirement require separate approvals for their exact next stage. SQLite serializes concurrent state updates; plan changes require a fresh database. The actor is a self-declared demo label, not authenticated identity or a production approval mechanism. Audit events and stage checkpoints are committed together. The simulator supports deterministic failure injection. A failed stage blocks further execution until explicitly retried or rolled back. Failed approval-gated stages require fresh approval. Rollback records compensation in reverse checkpoint order, clears approvals and blocks progress until restart. Retirement is irreversible in this model.
+
+```sh
+python -m migrationops.engine --database artifacts/state.db --branch S002 advance --inject-failure
+python -m migrationops.engine --database artifacts/state.db --branch S002 retry
+python -m migrationops.engine --database artifacts/state.db --branch S002 advance
+python -m migrationops.engine --database artifacts/state.db --branch S002 rollback
+python -m migrationops.engine --database artifacts/state.db --branch S002 restart
+```
+
+All compensation is simulated and transactional. This does not establish the correctness of rollback scripts against Windows servers.
+
 For the local Ansible wrapper, use Python 3.12+ and install ansible-core:
 
 ```sh
@@ -22,6 +46,28 @@ python -m pip install 'ansible-core>=2.20,<3'
 ansible-playbook -i localhost, migrate_sucursales.yml -e migration_branch=S001
 ```
 
-CI uses GitHub-hosted runners and publishes a JSON plan artifact. It never uses vault credentials, WinRM, production inventory or external notification services.
+## Ansible orchestration
+
+The reusable local-only role wraps the persistent engine. No simulated host is contacted, and the database is stored on the control node.
+
+```sh
+ansible-playbook -i localhost, simulate.yml -e migration_branch=S050 -e migration_action=init
+ansible-playbook -i localhost, simulate.yml -e migration_branch=S050 -e migration_action=advance
+ansible-playbook -i localhost, simulate.yml -e migration_branch=S050 -e migration_action=report --check
+```
+
+Run advance once per stage; approval, retry, rollback and restart are explicit actions. Supply migration_actor for approve and migration_inject_failure=true for failure injection on advance. Check mode permits report only, with a pre-existing initialized database. The report command never initializes a database; its change flag is false. The plan fingerprint includes synthetic host addresses. Use a fresh database when the plan changes.
+
+## Batch orchestration
+
+```sh
+python -m migrationops.batch --database artifacts/batch.db --all --workers 4
+python -m migrationops.batch --database artifacts/batch.db --region region_demo_a --workers 2
+python -m migrationops.batch --database artifacts/failure.db --all --workers 4 --fail S002:2
+```
+
+Select exact branch codes (repeat --branch), one region or the entire synthetic inventory. Each worker advances its branch until an approval gate, failure or completion; the scheduler never approves on behalf of an operator. Resume by rerunning the batch after explicit approvals or retry actions. Concurrency is limited to 1–16 workers per invocation, with SQLite serializing short state transactions. Failed branches do not block unrelated branches. JSON reports distinguish failed, awaiting approval, completed and internal errors. Exit code 1 indicates failed or errored branches, not ordinary approval gates. This is not a distributed scheduler; use a single batch invocation per database, with no concurrent external stage mutations.
+
+CI uses GitHub-hosted runners and publishes JSON plan, execution, recovery, Ansible and batch report artifacts. It never uses vault credentials, WinRM, production inventory or external notification services.
 
 See [roadmap](docs/roadmap.md) for planned state, recovery and reporting features. The historical migration experience is distinct from this synthetic lab; real-world rollback and script behavior are not validated by these tests.

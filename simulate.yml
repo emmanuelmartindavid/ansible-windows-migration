@@ -1,0 +1,7 @@
+---
+- name: Orchestrate a synthetic migration on the control node
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  roles:
+    - migration_simulation
