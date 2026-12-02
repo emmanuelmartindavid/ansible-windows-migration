@@ -9,7 +9,7 @@ BRANCH = re.compile(r"S[0-9]{3}")
 ALIAS = re.compile(r"[A-Za-z0-9_-]+")
 ROLES = {"hypervisor", "target"}
 NETWORKS = tuple(ipaddress.ip_network(net) for net in (
-    "192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24",
+    "192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24", "2001:db8::/32",
 ))
 STAGES = (
     ("backup_switch", "hypervisor"),
