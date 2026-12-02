@@ -3,7 +3,6 @@ on:
   push:
     branches:
       - main
-      - feat/migrationops-state
   pull_request:
     branches:
       - main
@@ -30,7 +29,11 @@ jobs:
         run: python -m pip install 'ansible-core>=2.20,<3'
       - name: Integration checks
         run: bash scripts/verify_simulation.sh
+      - name: Scale exercise with 500 synthetic branches
+        run: python -m migrationops.scale --branches 500 --workers 8 --output artifacts
       - uses: actions/upload-artifact@v4
         with:
           name: migration-reports
-          path: artifacts/*.json
+          path: |
+            artifacts/*.json
+            artifacts/*.csv
