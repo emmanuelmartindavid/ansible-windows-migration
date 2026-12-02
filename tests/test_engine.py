@@ -55,3 +55,53 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(report["completed_steps"], 2)
         self.assertEqual(report["status"], "awaiting_approval")
         self.assertEqual(len(report["events"]), 3)
+
+    def test_failed_stage_blocks_and_retry_resumes(self):
+        self.engine.advance("S001")
+        self.assertEqual(self.engine.advance("S001", inject_failure=True), "failed")
+        resumed = Engine(self.database)
+        self.assertEqual(resumed.advance("S001"), "failed")
+        self.assertEqual(resumed.report("S001")["completed_steps"], 1)
+        resumed.retry("S001")
+        self.assertEqual(resumed.advance("S001"), "advanced")
+        self.assertEqual(resumed.report("S001")["completed_steps"], 2)
+
+    def test_failure_revokes_stage_approval(self):
+        for _ in range(2):
+            self.engine.advance("S001")
+        self.engine.approve("S001", "demo-reviewer")
+        self.assertEqual(self.engine.advance("S001", inject_failure=True), "failed")
+        with self.assertRaises(ValueError):
+            self.engine.approve("S001", "demo-reviewer")
+        self.engine.retry("S001")
+        self.assertEqual(self.engine.advance("S001"), "awaiting_approval")
+
+    def test_rollback_compensates_in_reverse_and_requires_restart(self):
+        for _ in range(2):
+            self.engine.advance("S001")
+        self.engine.approve("S001", "demo-reviewer")
+        self.engine.advance("S001")
+        self.engine.advance("S001", inject_failure=True)
+        self.engine.rollback("S001")
+        self.engine.rollback("S001")
+        report = self.engine.report("S001")
+        self.assertEqual(report["status"], "rolled_back")
+        self.assertEqual(report["completed_steps"], 0)
+        self.assertEqual([e["step"] for e in report["events"] if e["action"] == "stage_compensated"], [3, 2, 1])
+        self.assertEqual(self.engine.advance("S001"), "rolled_back")
+        self.engine.restart("S001")
+        for _ in range(2):
+            self.engine.advance("S001")
+        self.assertEqual(self.engine.advance("S001"), "awaiting_approval")
+
+    def test_retirement_cannot_be_rolled_back(self):
+        for _ in range(2):
+            self.engine.advance("S001")
+        self.engine.approve("S001", "demo-reviewer")
+        for _ in range(3):
+            self.engine.advance("S001")
+        self.engine.approve("S001", "demo-retirement-reviewer")
+        self.engine.advance("S001")
+        with self.assertRaises(ValueError):
+            self.engine.rollback("S001")
+        self.assertEqual(self.engine.report("S001")["status"], "completed")
