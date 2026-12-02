@@ -1,0 +1,5 @@
+---
+migration_action: report
+migration_state_dir: "{{ playbook_dir }}/artifacts"
+migration_actor: ""
+migration_inject_failure: false
