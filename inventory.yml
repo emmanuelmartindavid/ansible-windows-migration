@@ -1,49 +1,62 @@
-all:
-  children:
-    region_caba:
-      children:
-        S001:
-          hosts:
-            servidor_fisico:
-              ansible_host: 10.0.1.10
-              sucursal_nombre: "Casa Central"
-            smf02_nuevo:
-              ansible_host: 10.0.1.20
-
-        S002:
-          hosts:
-            servidor_fisico:
-              ansible_host: 10.0.2.10
-              sucursal_nombre: "Sucursal Florida"
-            smf02_nuevo:
-              ansible_host: 10.0.2.20
-
-    region_gba:
-      children:
-        S050:
-          hosts:
-            servidor_fisico:
-              ansible_host: 10.1.1.10
-              sucursal_nombre: "Sucursal La Plata"
-            smf02_nuevo:
-              ansible_host: 10.1.1.20
-
-    region_interior:
-      children:
-        S100:
-          hosts:
-            servidor_fisico:
-              ansible_host: 10.2.1.10
-              sucursal_nombre: "Sucursal Cordoba"
-            smf02_nuevo:
-              ansible_host: 10.2.1.20
-
-  vars:
-    ansible_user: "{{ vault_ansible_user }}"
-    ansible_password: "{{ vault_ansible_password }}"
-    ansible_connection: winrm
-    ansible_winrm_transport: ntlm
-    ansible_winrm_server_cert_validation: ignore
-    ansible_port: 5985
-    ansible_winrm_read_timeout_sec: 300
-    ansible_winrm_operation_timeout_sec: 200
+{
+  "all": {
+    "children": {
+      "region_demo_a": {
+        "children": {
+          "S001": {
+            "hosts": {
+              "S001_hypervisor": {
+                "ansible_host": "192.0.2.10",
+                "migration_role": "hypervisor"
+              },
+              "S001_target": {
+                "ansible_host": "192.0.2.11",
+                "migration_role": "target"
+              }
+            }
+          },
+          "S002": {
+            "hosts": {
+              "S002_hypervisor": {
+                "ansible_host": "192.0.2.20",
+                "migration_role": "hypervisor"
+              },
+              "S002_target": {
+                "ansible_host": "192.0.2.21",
+                "migration_role": "target"
+              }
+            }
+          }
+        }
+      },
+      "region_demo_b": {
+        "children": {
+          "S050": {
+            "hosts": {
+              "S050_hypervisor": {
+                "ansible_host": "192.0.2.30",
+                "migration_role": "hypervisor"
+              },
+              "S050_target": {
+                "ansible_host": "192.0.2.31",
+                "migration_role": "target"
+              }
+            }
+          },
+          "S100": {
+            "hosts": {
+              "S100_hypervisor": {
+                "ansible_host": "192.0.2.40",
+                "migration_role": "hypervisor"
+              },
+              "S100_target": {
+                "ansible_host": "192.0.2.41",
+                "migration_role": "target"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
