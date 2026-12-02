@@ -22,6 +22,10 @@ class Engine:
                     branch TEXT PRIMARY KEY, digest TEXT NOT NULL,
                     plan TEXT NOT NULL, completed INTEGER NOT NULL DEFAULT 0
                 );
+                CREATE TABLE IF NOT EXISTS run_control (
+                    branch TEXT PRIMARY KEY REFERENCES runs(branch),
+                    state TEXT NOT NULL CHECK(state IN ('failed','rolled_back'))
+                );
                 CREATE TABLE IF NOT EXISTS events (
                     id INTEGER PRIMARY KEY, branch TEXT NOT NULL REFERENCES runs(branch),
                     step INTEGER NOT NULL, action TEXT NOT NULL,
@@ -64,6 +68,11 @@ class Engine:
             raise ValueError("Initialize this branch first")
         return row
 
+    @staticmethod
+    def control(db, branch):
+        row = db.execute("SELECT state FROM run_control WHERE branch=?", (branch,)).fetchone()
+        return row["state"] if row else "ready"
+
     def approve(self, branch, actor):
         actor = actor.strip()
         if not actor or len(actor) > 100:
@@ -71,6 +80,8 @@ class Engine:
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             run = self.get_run(db, branch)
+            if self.control(db, branch) != "ready":
+                raise ValueError("Resolve the blocked run before approval")
             plan = json.loads(run["plan"])
             step = run["completed"] + 1
             if step > len(plan["steps"]) or not plan["steps"][step - 1]["manual_approval"]:
@@ -82,11 +93,14 @@ class Engine:
             if inserted:
                 self.record(db, branch, step, "approved", actor)
 
-    def advance(self, branch):
+    def advance(self, branch, inject_failure=False):
         """Commit exactly one simulated stage, or stop at an approval gate."""
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             run = self.get_run(db, branch)
+            state = self.control(db, branch)
+            if state != "ready":
+                return state
             steps = json.loads(run["plan"])["steps"]
             step = run["completed"] + 1
             if step > len(steps):
@@ -96,10 +110,54 @@ class Engine:
                 "SELECT 1 FROM approvals WHERE branch=? AND step=?", (branch, step)
             ).fetchone():
                 return "awaiting_approval"
+            if inject_failure:
+                db.execute("INSERT INTO run_control(branch,state) VALUES (?, 'failed')", (branch,))
+                db.execute("DELETE FROM approvals WHERE branch=? AND step=?", (branch, step))
+                self.record(db, branch, step, "stage_failed",
+                            json.dumps({"stage": item["stage"], "reason": "injected failure", "simulated": True}))
+                return "failed"
             self.record(db, branch, step, "stage_completed",
                         json.dumps({"stage": item["stage"], "host": item["host"], "simulated": True}))
             db.execute("UPDATE runs SET completed=? WHERE branch=?", (step, branch))
             return "completed" if step == len(steps) else "advanced"
+
+    def retry(self, branch):
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            run = self.get_run(db, branch)
+            if self.control(db, branch) != "failed":
+                raise ValueError("Retry requires a failed run")
+            db.execute("DELETE FROM run_control WHERE branch=?", (branch,))
+            self.record(db, branch, run["completed"] + 1, "retry_requested", "Resume failed stage")
+
+    def rollback(self, branch):
+        """Simulate compensation of committed stages in reverse order."""
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            run = self.get_run(db, branch)
+            steps = json.loads(run["plan"])["steps"]
+            completed = run["completed"]
+            if completed == len(steps):
+                raise ValueError("Legacy retirement is irreversible in this model")
+            if self.control(db, branch) == "rolled_back":
+                return
+            for item in reversed(steps[:completed]):
+                self.record(db, branch, item["step"], "stage_compensated",
+                            json.dumps({"stage": item["stage"], "simulated": True}))
+            db.execute("UPDATE runs SET completed=0 WHERE branch=?", (branch,))
+            db.execute("DELETE FROM approvals WHERE branch=?", (branch,))
+            db.execute("INSERT OR REPLACE INTO run_control(branch,state) VALUES (?, 'rolled_back')", (branch,))
+            self.record(db, branch, 0, "rollback_completed", "All simulated checkpoints compensated")
+
+    def restart(self, branch):
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            self.get_run(db, branch)
+            if self.control(db, branch) != "rolled_back":
+                raise ValueError("Restart requires a rolled-back run")
+            db.execute("DELETE FROM run_control WHERE branch=?", (branch,))
+            self.record(db, branch, 0, "restart_requested", "Synthetic run restarted")
+            self.record(db, branch, 0, "preflight_passed", "Synthetic inventory validated")
 
     def report(self, branch):
         with closing(self.connect()) as db, db:
@@ -111,7 +169,8 @@ class Engine:
             approved = next_step and db.execute(
                 "SELECT 1 FROM approvals WHERE branch=? AND step=?", (branch, next_step["step"])
             ).fetchone()
-            status = ("completed" if next_step is None else
+            control = self.control(db, branch)
+            status = (control if control != "ready" else "completed" if next_step is None else
                       "awaiting_approval" if next_step["manual_approval"] and not approved else "ready")
             return {
                 "mode": "simulation_only", "branch": branch, "status": status,
@@ -128,21 +187,21 @@ def main():
     parser.add_argument("--inventory", default="inventory.yml")
     parser.add_argument("--branch", required=True)
     parser.add_argument("--actor")
-    parser.add_argument("action", choices=("init", "advance", "approve", "report"))
+    parser.add_argument("--inject-failure", action="store_true")
+    parser.add_argument("action", choices=("init", "advance", "approve", "report", "retry", "rollback", "restart"))
     args = parser.parse_args()
     try:
         plan = build_plan(load_inventory(args.inventory), args.branch)
         engine = Engine(args.database)
-        if args.action == "init":
-            engine.initialize(plan)
-        elif args.action == "approve":
-            engine.initialize(plan)
+        if args.inject_failure and args.action != "advance":
+            raise ValueError("Failure injection requires advance")
+        engine.initialize(plan)
+        if args.action == "approve":
             engine.approve(args.branch, args.actor or "")
         elif args.action == "advance":
-            engine.initialize(plan)
-            engine.advance(args.branch)
-        else:
-            engine.initialize(plan)
+            engine.advance(args.branch, inject_failure=args.inject_failure)
+        elif args.action in {"retry", "rollback", "restart"}:
+            getattr(engine, args.action)(args.branch)
         print(json.dumps(engine.report(args.branch), indent=2))
     except (OSError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error) as exc:
         parser.error(str(exc))
