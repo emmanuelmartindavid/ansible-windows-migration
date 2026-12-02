@@ -1,5 +1,7 @@
 # MigrationOps — Windows migration orchestration lab
 
+[![Offline validation](https://github.com/emmanuelmartindavid/ansible-windows-migration/actions/workflows/migrate.yml/badge.svg?branch=main)](https://github.com/emmanuelmartindavid/ansible-windows-migration/actions/workflows/migrate.yml)
+
 A public, offline portfolio project inspired by the historical orchestration of 500+ Windows Server migrations to Hyper-V / Windows Server 2019 using Ansible and CI/CD.
 
 **Scope:** synthetic planning and local simulation only. The original production scripts and real inventory are not included. This repository must not be attached to corporate networks or production self-hosted runners.
@@ -68,6 +70,16 @@ python -m migrationops.batch --database artifacts/failure.db --all --workers 4 -
 
 Select exact branch codes (repeat --branch), one region or the entire synthetic inventory. Each worker advances its branch until an approval gate, failure or completion; the scheduler never approves on behalf of an operator. Resume by rerunning the batch after explicit approvals or retry actions. Concurrency is limited to 1–16 workers per invocation, with SQLite serializing short state transactions. Failed branches do not block unrelated branches. JSON reports distinguish failed, awaiting approval, completed and internal errors. Exit code 1 indicates failed or errored branches, not ordinary approval gates. This is not a distributed scheduler; use a single batch invocation per database, with no concurrent external stage mutations.
 
-CI uses GitHub-hosted runners and publishes JSON plan, execution, recovery, Ansible and batch report artifacts. It never uses vault credentials, WinRM, production inventory or external notification services.
+## Reproducible scale exercise
+
+```sh
+python -m migrationops.scale --branches 500 --workers 8 --output artifacts
+```
+
+Generates 500 synthetic branches and 1,000 unique RFC 3849 documentation addresses, then runs four waves with ten injected failures, five retries, five simulated rollbacks and explicitly staged synthetic approval fixtures. The expected outcome is 495 completed and five rolled-back branches. It checks stage counts, approval checkpoints and compensation evidence. State is disposable; JSON and CSV contain actual measured results and elapsed time, not estimates. This is a SQLite simulation benchmark, not a measured Windows migration throughput result.
+
+See [architecture and demo](docs/demo.md) for a guided review.
+
+CI uses GitHub-hosted runners and publishes JSON plan, execution, recovery, Ansible, batch and scale reports plus CSV evidence. It never uses vault credentials, WinRM, production inventory or external notification services.
 
 See [roadmap](docs/roadmap.md) for planned state, recovery and reporting features. The historical migration experience is distinct from this synthetic lab; real-world rollback and script behavior are not validated by these tests.
