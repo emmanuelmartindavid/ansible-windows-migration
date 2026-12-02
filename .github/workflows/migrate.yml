@@ -27,7 +27,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Run planner tests
+      - name: Run planner and state engine tests
         run: python -m unittest discover -s tests -v
       - name: Validate local Ansible orchestration
         env:
@@ -38,7 +38,24 @@ jobs:
           ansible-playbook -i localhost, migrate_sucursales.yml -e "migration_branch=$BRANCH_CODE"
           mkdir -p artifacts
           python -m migrationops.planner --branch "$BRANCH_CODE" > artifacts/migration-plan.json
+      - name: Exercise durable simulation and approval gates
+        run: |
+          set -euo pipefail
+          run() { python -m migrationops.engine --database artifacts/state.db --branch S001 "$@"; }
+          run init
+          run advance
+          run advance
+          run advance | python -c 'import json,sys; assert json.load(sys.stdin)["status"] == "awaiting_approval"'
+          run approve --actor demo-cutover-reviewer
+          for step in 3 4 5; do run advance; done
+          run advance | python -c 'import json,sys; assert json.load(sys.stdin)["status"] == "awaiting_approval"'
+          run approve --actor demo-retirement-reviewer
+          run advance
+          run report > artifacts/migration-report.json
+          python -c 'import json; r=json.load(open("artifacts/migration-report.json")); assert r["status"] == "completed" and len(r["events"]) == 9'
       - uses: actions/upload-artifact@v4
         with:
           name: migration-plan
-          path: artifacts/migration-plan.json
+          path: |
+          artifacts/migration-plan.json
+          artifacts/migration-report.json
