@@ -27,7 +27,17 @@ python -m migrationops.engine --database artifacts/state.db --branch S001 approv
 python -m migrationops.engine --database artifacts/state.db --branch S001 advance
 ```
 
-Each invocation of advance commits at most one simulated stage. Subsequent invocations resume the saved checkpoint. Network cutover and legacy retirement require separate approvals for their exact next stage. SQLite serializes concurrent state updates; plan changes require a fresh database. The actor is a self-declared demo label, not authenticated identity or a production approval mechanism. Audit events and stage checkpoints are committed together. Failure injection and rollback are future phases.
+Each invocation of advance commits at most one simulated stage. Subsequent invocations resume the saved checkpoint. Network cutover and legacy retirement require separate approvals for their exact next stage. SQLite serializes concurrent state updates; plan changes require a fresh database. The actor is a self-declared demo label, not authenticated identity or a production approval mechanism. Audit events and stage checkpoints are committed together. The simulator supports deterministic failure injection. A failed stage blocks further execution until explicitly retried or rolled back. Failed approval-gated stages require fresh approval. Rollback records compensation in reverse checkpoint order, clears approvals and blocks progress until restart. Retirement is irreversible in this model.
+
+```sh
+python -m migrationops.engine --database artifacts/state.db --branch S002 advance --inject-failure
+python -m migrationops.engine --database artifacts/state.db --branch S002 retry
+python -m migrationops.engine --database artifacts/state.db --branch S002 advance
+python -m migrationops.engine --database artifacts/state.db --branch S002 rollback
+python -m migrationops.engine --database artifacts/state.db --branch S002 restart
+```
+
+All compensation is simulated and transactional. This does not establish the correctness of rollback scripts against Windows servers.
 
 For the local Ansible wrapper, use Python 3.12+ and install ansible-core:
 
@@ -36,6 +46,6 @@ python -m pip install 'ansible-core>=2.20,<3'
 ansible-playbook -i localhost, migrate_sucursales.yml -e migration_branch=S001
 ```
 
-CI uses GitHub-hosted runners and publishes JSON plan and execution report artifacts. It never uses vault credentials, WinRM, production inventory or external notification services.
+CI uses GitHub-hosted runners and publishes JSON plan, execution and recovery report artifacts. It never uses vault credentials, WinRM, production inventory or external notification services.
 
 See [roadmap](docs/roadmap.md) for planned state, recovery and reporting features. The historical migration experience is distinct from this synthetic lab; real-world rollback and script behavior are not validated by these tests.
