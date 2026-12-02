@@ -53,9 +53,25 @@ jobs:
           run advance
           run report > artifacts/migration-report.json
           python -c 'import json; r=json.load(open("artifacts/migration-report.json")); assert r["status"] == "completed" and len(r["events"]) == 9'
+      - name: Verify failure recovery and simulated rollback
+        run: |
+          set -euo pipefail
+          run() { python -m migrationops.engine --database artifacts/recovery.db --branch S002 "$@"; }
+          run init
+          run advance
+          run advance --inject-failure | python -c 'import json,sys; assert json.load(sys.stdin)["status"] == "failed"'
+          run retry
+          run advance
+          run approve --actor demo-reviewer
+          run advance
+          run advance --inject-failure
+          run rollback
+          run report > artifacts/recovery-report.json
+          python -c 'import json; r=json.load(open("artifacts/recovery-report.json")); assert r["status"] == "rolled_back" and [e["step"] for e in r["events"] if e["action"] == "stage_compensated"] == [3,2,1]'
       - uses: actions/upload-artifact@v4
         with:
           name: migration-plan
           path: |
           artifacts/migration-plan.json
           artifacts/migration-report.json
+          artifacts/recovery-report.json
